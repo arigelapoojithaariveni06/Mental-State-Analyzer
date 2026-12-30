@@ -1,0 +1,100 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mental State Analyzer</title>
+<style>
+body{font:16px system-ui;max-width:640px;margin:auto;padding:16px 16px 90px;background:#eef6f4;color:#14332f}
+section{background:#fff;padding:16px;margin:12px 0;border-radius:12px}h2{font-size:1.15rem;margin-top:0}
+button,select,textarea,input{font:inherit;padding:9px 12px;margin:3px 0;border-radius:8px;border:1px solid #9bbdb6}
+button{background:#0f6b5c;color:#fff;border:0;cursor:pointer}textarea,#msg,input[type=range]{width:100%;box-sizing:border-box}
+#sos{position:fixed;right:16px;bottom:16px;background:#b3261e;font-weight:700;padding:16px 24px}
+#help{position:fixed;inset:0;background:#0d2c3f;color:#fff;display:none;text-align:center;padding:24px;overflow:auto;z-index:2}
+#help a{display:block;color:#fff;font-size:1.6rem;margin:14px}video{width:100%;display:none}
+#arena{position:relative;height:200px;background:#dcece8}#dot{position:absolute;width:44px;height:44px;border-radius:50%;display:none}
+</style>
+<h1>Mental State Analyzer</h1>
+<p>A self-help tool. It does not diagnose and is not a therapist.</p>
+
+<section><h2>Check in</h2>
+<textarea id="text" rows="3" placeholder="How are you feeling?"></textarea>
+<button id="talk">Speak</button> <button id="selfie">Add selfie</button>
+<video id="cam" muted playsinline></video>
+<p>Stress right now: <b id="lv">5</b>/10</p><input type="range" id="level" min="1" max="10" value="5">
+<button id="go">Analyze</button><p id="result" role="status"></p></section>
+
+<section><h2>Songs</h2><select id="lang"><option>Hindi<option>Tamil<option>Telugu<option>Kannada<option>Malayalam<option>English</select>
+<p><a id="song" target="_blank" rel="noopener">Find songs on YouTube</a></p></section>
+
+<section><h2>5-minute breathing</h2><button id="breathe">Start</button><p id="br"></p></section>
+<section><h2>Tap the dot</h2><button id="play">Play 20 seconds</button> <span id="pts"></span><div id="arena"><button id="dot" aria-label="dot"></button></div></section>
+<section><h2>Chat</h2><div id="log" aria-live="polite"></div><input id="msg" placeholder="Type and press Enter"></section>
+<section><h2>Mood map</h2><svg id="map" viewBox="0 0 300 100" width="100%" aria-label="Stress over time"></svg><button id="clear">Delete my history</button></section>
+
+<button id="sos">SOS</button>
+<div id="help" role="dialog"><h2>You are not alone. Breathe with me.</h2>
+<p style="font-size:1.4rem">Breathe in for 4. Breathe out slowly for 6. Repeat.</p>
+<a href="tel:112">Emergency: 112</a><a href="tel:14416">Tele-MANAS: 14416</a>
+<p>Call now, or ask someone near you to stay with you.</p><button id="close">Close</button></div>
+
+<script type="module">
+const $=id=>document.getElementById(id);
+const read=()=>{try{return JSON.parse(localStorage.getItem("moods"))||[]}catch{return[]}};
+const save=d=>{try{localStorage.setItem("moods",JSON.stringify(d))}catch{}};
+let history=read(), face=null, mood="Calm";
+const crisis=/suicid|kill myself|end my life|want to die|hurt myself|self.?harm|marna chahta|marna chahti/i;
+const sos=()=>$("help").style.display="block";
+$("sos").onclick=sos; $("close").onclick=()=>$("help").style.display="none";
+$("level").oninput=e=>$("lv").textContent=e.target.value;
+
+function songs(){const k={Happy:"happy",Sad:"uplifting",Stressed:"calming",Calm:"relaxing"}[mood];
+ $("song").href="https://www.youtube.com/results?search_query="+encodeURIComponent(`${k} ${$("lang").value} songs`);}
+$("lang").onchange=songs; songs();
+
+function chart(){const d=history.slice(-20);
+ const pts=d.map((e,i)=>`${10+i*280/Math.max(d.length-1,1)},${95-e.score*.9}`);
+ $("map").innerHTML=`<polyline fill="none" stroke="#0f6b5c" stroke-width="2" points="${pts.join(" ")}"/>`+pts.map(p=>`<circle r="3" cx="${p.split(",")[0]}" cy="${p.split(",")[1]}"/>`).join("");}
+chart(); $("clear").onclick=()=>{history=[];save(history);chart()};
+
+$("go").onclick=()=>{
+ const t=$("text").value; if(crisis.test(t)) return sos();
+ let score=$("level").value*10;
+ const bad=/stress|anxious|worried|panic|tired|angry|overwhelm|exam/i.test(t), sad=/sad|lonely|cry|upset|hopeless/i.test(t), good=/happy|great|good|excited|relaxed/i.test(t)&&!/not (happy|great|good|relaxed)/i.test(t);
+ score+=(bad||sad?10:0)-(good?10:0)+(face==="frown"?5:0)-(face==="smile"?5:0);
+ score=Math.max(0,Math.min(100,score));
+ mood=sad?"Sad":score>=60?"Stressed":good||face==="smile"?"Happy":"Calm";
+ $("result").textContent=`Stress score: ${score}/100. Mood: ${mood}. `+({Stressed:"Try the breathing exercise.",Sad:"Try a song, or message someone you trust.",Happy:"Enjoy it. Note what went well.",Calm:"A good time for a short walk."}[mood]);
+ history.push({score,mood,time:Date.now()});save(history);chart();songs();};
+
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+$("talk").onclick=()=>{if(!SR)return $("result").textContent="Voice input is not supported in this browser.";
+ const r=new SR();r.lang="en-IN";r.onresult=e=>$("text").value+=" "+e.results[0][0].transcript;r.start();};
+
+$("selfie").onclick=async()=>{const v=$("cam");let stream;
+ try{$("result").textContent="Look at the camera";
+  const V="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+  const {FilesetResolver,FaceLandmarker}=await import(V+"/vision_bundle.mjs");
+  const lm=await FaceLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(V+"/wasm"),{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"},outputFaceBlendshapes:true,runningMode:"IMAGE"});
+  stream=await navigator.mediaDevices.getUserMedia({video:true});v.srcObject=stream;v.style.display="block";await v.play();
+  await new Promise(r=>setTimeout(r,2000));
+  const c=lm.detect(v).faceBlendshapes[0]?.categories;
+  if(!c)throw new Error("no face seen");
+  const s=n=>c.find(x=>x.categoryName===n).score;
+  face=s("mouthSmileLeft")>.4?"smile":s("mouthFrownLeft")>.15||s("browDownLeft")>.4?"frown":null;
+  $("result").textContent="Selfie added. Press Analyze.";
+ }catch(e){$("result").textContent="Selfie skipped: "+e.message}
+ finally{stream?.getTracks().forEach(x=>x.stop());v.style.display="none"}};
+
+let timer;
+$("breathe").onclick=()=>{clearInterval(timer);let n=0;timer=setInterval(()=>{n++;$("br").textContent=n>300?"Well done.":(n%10<4?"Breathe in":"Breathe out")+` (${300-n}s left)`;if(n>300)clearInterval(timer)},1000)};
+
+let points=0,game;
+const move=()=>{$("dot").style.left=Math.random()*85+"%";$("dot").style.top=Math.random()*75+"%"};
+$("play").onclick=()=>{clearTimeout(game);points=0;$("pts").textContent="0";$("dot").style.display="block";move();game=setTimeout(()=>$("dot").style.display="none",20000)};
+$("dot").onclick=()=>{$("pts").textContent=++points;move()};
+
+const said=[];
+const say=(who,t)=>{const p=document.createElement("p");p.textContent=who+": "+t;$("log").append(p)};
+$("msg").onkeydown=e=>{const t=e.target.value.trim();if(e.key!=="Enter"||!t)return;e.target.value="";say("You",t);
+ if(crisis.test(t)){say("Buddy","I'm really glad you told me. Please call 14416 or 112 now.");return sos()}
+ const topic=["exam","work","family","friend","sleep","money"].find(w=>t.toLowerCase().includes(w));
+ const old=said.at(-1); if(topic)said.push(topic);
+ say("Buddy",topic?`It sounds like ${topic} is on your mind. What part feels hardest?`:old?`Earlier you mentioned ${old}. Is this connected?`:"I'm listening. Tell me a bit more.");};
+</script>
